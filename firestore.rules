@@ -1,0 +1,550 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default-deny all unspecified paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'guariqueangel@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'user') == 'admin'
+      );
+    }
+
+    function isUserSuspended(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('suspended', false) == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidNicheId(nicheId) {
+      return nicheId in ['tecnologia', 'comida', 'moda', 'vehiculos', 'servicios', 'hogar'];
+    }
+
+    function isValidDateKey(value) {
+      return value is string && value.size() == 10 && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidCurrency(currency) {
+      return currency in ['USD', 'EUR', 'MXN'];
+    }
+
+    function isValidWhatsapp(link) {
+      return link is string && link.size() >= 8 && link.size() <= 300 && (
+        link.matches('^https://.*') || link.matches('^http://.*')
+      );
+    }
+
+    function isValidOptionalImage(data) {
+      return !('imageUrl' in data) || data.imageUrl == null || (
+        data.imageUrl is string &&
+        data.imageUrl.size() <= 900000 &&
+        (
+          data.imageUrl.matches('^https://.*') ||
+          data.imageUrl.matches('^http://.*') ||
+          data.imageUrl.matches('^/src/assets/.*') ||
+          data.imageUrl.matches('^data:image/.*')
+        )
+      );
+    }
+
+    function isValidOptionalOriginalPrice(data) {
+      return !('originalPrice' in data) || data.originalPrice == null || (
+        data.originalPrice is number &&
+        data.originalPrice > data.price &&
+        data.originalPrice <= 10000000
+      );
+    }
+
+    function isValidOptionalTag(data) {
+      return !('visualTag' in data) || data.visualTag == null || (
+        data.visualTag is string && data.visualTag.size() <= 32
+      );
+    }
+
+    function isValidOptionalPaymentRef(data) {
+      return !('paymentId' in data) || data.paymentId == null || isValidId(data.paymentId);
+    }
+
+    function isValidOptionalPaymentLabel(data) {
+      return !('paymentReference' in data) || data.paymentReference == null || (
+        data.paymentReference is string && data.paymentReference.size() <= 40
+      );
+    }
+
+    function isValid24hExpiry(activatedAt, expiresAt) {
+      return activatedAt == request.time &&
+        expiresAt is timestamp &&
+        expiresAt >= request.time + duration.value(23, 'h') + duration.value(55, 'm') &&
+        expiresAt <= request.time + duration.value(24, 'h') + duration.value(5, 'm');
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'email', 'displayName', 'hasUsedFreeAd', 'lastAdSubmittedAt',
+        'defaultAdvertiserName', 'defaultWhatsapp', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'hasUsedFreeAd', 'lastAdSubmittedAt',
+        'defaultAdvertiserName', 'defaultWhatsapp', 'createdAt', 'updatedAt',
+        'role', 'suspended'
+      ]) &&
+      data.uid is string && data.uid == userId &&
+      data.email is string && data.email.size() <= 200 &&
+      data.displayName is string && data.displayName.size() <= 80 &&
+      data.hasUsedFreeAd is bool &&
+      (data.lastAdSubmittedAt == null || data.lastAdSubmittedAt is timestamp) &&
+      data.defaultAdvertiserName is string && data.defaultAdvertiserName.size() <= 40 &&
+      data.defaultWhatsapp is string && data.defaultWhatsapp.size() <= 250 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp &&
+      (!('role' in data) || data.role in ['user', 'admin']) &&
+      (!('suspended' in data) || data.suspended is bool);
+    }
+
+    function isValidNiche(data, nicheId) {
+      return data.keys().hasAll([
+        'id', 'label', 'shortLabel', 'maxSlots', 'tagline', 'featuredImage', 'tintHex', 'sortOrder'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'label', 'shortLabel', 'maxSlots', 'tagline', 'featuredImage', 'tintHex', 'sortOrder', 'adPriceUsd'
+      ]) &&
+      isValidNicheId(nicheId) &&
+      data.id == nicheId &&
+      data.label is string && data.label.size() >= 2 && data.label.size() <= 40 &&
+      data.shortLabel is string && data.shortLabel.size() >= 2 && data.shortLabel.size() <= 40 &&
+      data.maxSlots is int && data.maxSlots == 21 &&
+      data.tagline is string && data.tagline.size() <= 160 &&
+      data.featuredImage is string && data.featuredImage.size() <= 300 &&
+      data.tintHex is string && data.tintHex.size() == 7 && data.tintHex.matches('^#[0-9A-Fa-f]{6}$') &&
+      data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 20 &&
+      (!('adPriceUsd' in data) || (data.adPriceUsd is number && data.adPriceUsd >= 1 && data.adPriceUsd <= 10000));
+    }
+
+    function isValidNicheDay(data, nicheDayId) {
+      return data.keys().hasAll(['nicheId', 'date', 'count', 'maxSlots', 'updatedAt']) &&
+      data.keys().hasOnly(['nicheId', 'date', 'count', 'maxSlots', 'updatedAt']) &&
+      isValidNicheId(data.nicheId) &&
+      isValidDateKey(data.date) &&
+      nicheDayId == data.nicheId + '_' + data.date &&
+      data.count is int && data.count >= 0 && data.count <= 21 &&
+      data.maxSlots is int && data.maxSlots == 21 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAd(data, adId) {
+      return data.keys().hasAll([
+        'id', 'title', 'description', 'price', 'currency', 'nicheId', 'ownerId',
+        'advertiserName', 'whatsappLink', 'visualSeed', 'status', 'scheduledDate',
+        'slotNumber', 'submittedAt', 'activatedAt', 'expiresAt', 'billingType', 'paymentStatus'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'title', 'description', 'price', 'originalPrice', 'currency', 'nicheId', 'ownerId',
+        'advertiserName', 'whatsappLink', 'imageUrl', 'visualSeed', 'visualTag', 'status',
+        'previousStatus', 'scheduledDate', 'slotNumber', 'submittedAt', 'activatedAt', 'expiresAt',
+        'billingType', 'paymentStatus', 'paymentId', 'paymentReference'
+      ]) &&
+      isValidId(adId) && data.id == adId &&
+      data.title is string && data.title.size() >= 5 && data.title.size() <= 70 &&
+      data.description is string && data.description.size() >= 12 && data.description.size() <= 180 &&
+      data.price is number && data.price > 0 && data.price <= 10000000 &&
+      isValidOptionalOriginalPrice(data) &&
+      isValidCurrency(data.currency) &&
+      isValidNicheId(data.nicheId) &&
+      isValidId(data.ownerId) &&
+      data.advertiserName is string && data.advertiserName.size() >= 2 && data.advertiserName.size() <= 40 &&
+      isValidWhatsapp(data.whatsappLink) &&
+      isValidOptionalImage(data) &&
+      data.visualSeed is int && data.visualSeed >= 0 && data.visualSeed <= 100000 &&
+      isValidOptionalTag(data) &&
+      data.status in ['pending_payment', 'queued', 'active', 'expired', 'hidden'] &&
+      (!('previousStatus' in data) || data.previousStatus == null || data.previousStatus in ['queued', 'active', 'expired']) &&
+      isValidDateKey(data.scheduledDate) &&
+      data.slotNumber is int && data.slotNumber >= 0 && data.slotNumber <= 21 &&
+      data.submittedAt is timestamp &&
+      (data.activatedAt == null || data.activatedAt is timestamp) &&
+      (data.expiresAt == null || data.expiresAt is timestamp) &&
+      data.billingType in ['free', 'paid'] &&
+      data.paymentStatus in ['not_required', 'pending', 'paid'] &&
+      isValidOptionalPaymentRef(data) &&
+      isValidOptionalPaymentLabel(data);
+    }
+
+    function isValidPayment(data, paymentId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'nicheId', 'scheduledDate', 'amount', 'currency',
+        'status', 'reference', 'createdAt', 'paidAt', 'consumedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'ownerId', 'nicheId', 'scheduledDate', 'amount', 'currency',
+        'status', 'reference', 'createdAt', 'paidAt', 'consumedAt'
+      ]) &&
+      isValidId(paymentId) && data.id == paymentId &&
+      isValidId(data.ownerId) &&
+      isValidNicheId(data.nicheId) &&
+      isValidDateKey(data.scheduledDate) &&
+      data.amount is number && data.amount >= 1 && data.amount <= 10000 &&
+      data.currency == 'USD' &&
+      data.status in ['pending', 'paid', 'consumed'] &&
+      data.reference is string && data.reference.size() >= 4 && data.reference.size() <= 40 &&
+      data.createdAt is timestamp &&
+      (data.paidAt == null || data.paidAt is timestamp) &&
+      (data.consumedAt == null || data.consumedAt is timestamp);
+    }
+
+    function expectedNichePrice(nicheId) {
+      return exists(/databases/$(database)/documents/niches/$(nicheId))
+        ? get(/databases/$(database)/documents/niches/$(nicheId)).data.get('adPriceUsd', 19)
+        : 19;
+    }
+
+    function cooldownSatisfied(userDocData) {
+      return userDocData.lastAdSubmittedAt == null ||
+        request.time >= userDocData.lastAdSubmittedAt + duration.value(72, 'h');
+    }
+
+    // ---------- /users/{userId} (PII Isolated, Owner + Admin) ----------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().hasUsedFreeAd == false &&
+        incoming().lastAdSubmittedAt == null &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (!('suspended' in incoming()) || incoming().suspended == false) &&
+        (
+          !('role' in incoming()) ||
+          incoming().role == 'user' ||
+          (isBootstrapAdmin() && incoming().role == 'admin')
+        );
+
+      allow update: if isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            incoming().get('role', 'user') == existing().get('role', 'user') &&
+            incoming().get('suspended', false) == existing().get('suspended', false) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'defaultAdvertiserName', 'defaultWhatsapp', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            isVerifiedUser() &&
+            !isUserSuspended(userId) &&
+            incoming().get('role', 'user') == existing().get('role', 'user') &&
+            incoming().get('suspended', false) == existing().get('suspended', false) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'hasUsedFreeAd', 'lastAdSubmittedAt', 'defaultAdvertiserName', 'defaultWhatsapp', 'updatedAt'
+            ]) &&
+            incoming().hasUsedFreeAd == true &&
+            incoming().lastAdSubmittedAt == request.time &&
+            cooldownSatisfied(existing())
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastAdSubmittedAt', 'suspended', 'role', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------- /niches/{nicheId} (Public Read, Admin Price Updates) ----------
+    match /niches/{nicheId} {
+      allow get: if isValidId(nicheId);
+      allow list: if true;
+      allow create: if isVerifiedUser() && isValidId(nicheId) && isValidNiche(incoming(), nicheId);
+      allow update: if isAdmin() &&
+        isValidId(nicheId) &&
+        isValidNiche(incoming(), nicheId) &&
+        incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['adPriceUsd']);
+      allow delete: if false;
+    }
+
+    // ---------- /niche_days/{nicheDayId} (Atomic Slot #21 Lock) ----------
+    match /niche_days/{nicheDayId} {
+      allow get: if isValidId(nicheDayId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(nicheDayId) &&
+        isValidNicheDay(incoming(), nicheDayId) &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().count == 1 ||
+          (isAdmin() && incoming().count >= 0 && incoming().count <= 21)
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(nicheDayId) &&
+        isValidNicheDay(incoming(), nicheDayId) &&
+        incoming().nicheId == existing().nicheId &&
+        incoming().date == existing().date &&
+        incoming().maxSlots == existing().maxSlots &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt']) &&
+        (
+          (incoming().count == existing().count + 1 && existing().count < 21) ||
+          (incoming().count == existing().count - 1 && existing().count > 0) ||
+          (isAdmin() && incoming().count >= 0 && incoming().count <= 21)
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------- /ads/{adId} (Public Active Feed + Owner Drafts/Queue/History) ----------
+    match /ads/{adId} {
+      allow get: if isValidId(adId) && (
+        existing().status == 'active' ||
+        isAdmin() ||
+        (isSignedIn() && existing().ownerId == request.auth.uid)
+      );
+
+      allow list: if existing().status == 'active' ||
+        isAdmin() ||
+        (isSignedIn() && existing().ownerId == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        !isUserSuspended(request.auth.uid) &&
+        isValidId(adId) &&
+        isValidAd(incoming(), adId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().submittedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        cooldownSatisfied(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) &&
+        (
+          // Branch A: First free ad — immediately reserves slot atomically (active or queued)
+          (
+            incoming().billingType == 'free' &&
+            incoming().paymentStatus == 'not_required' &&
+            incoming().slotNumber >= 1 &&
+            incoming().status in ['active', 'queued'] &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFreeAd == false &&
+            (
+              (
+                incoming().status == 'active' &&
+                isValid24hExpiry(incoming().activatedAt, incoming().expiresAt)
+              ) ||
+              (
+                incoming().status == 'queued' &&
+                incoming().activatedAt == null &&
+                incoming().expiresAt == null
+              )
+            ) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFreeAd == true &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastAdSubmittedAt == request.time &&
+            getAfter(/databases/$(database)/documents/niche_days/$(incoming().nicheId + '_' + incoming().scheduledDate)).data.count <= 21 &&
+            getAfter(/databases/$(database)/documents/niche_days/$(incoming().nicheId + '_' + incoming().scheduledDate)).data.updatedAt == request.time
+          ) ||
+          // Branch B: 2nd+ ad — saved as 'pending_payment' WITHOUT occupying any of the 21 slots or triggering cooldown
+          (
+            incoming().billingType == 'paid' &&
+            incoming().paymentStatus == 'pending' &&
+            incoming().status == 'pending_payment' &&
+            incoming().slotNumber == 0 &&
+            incoming().activatedAt == null &&
+            incoming().expiresAt == null &&
+            isValidId(incoming().paymentId) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFreeAd == true &&
+            getAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)).data.ownerId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)).data.status == 'pending'
+          )
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(adId) &&
+        isValidAd(incoming(), adId) &&
+        existing().status != 'expired' &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().nicheId == existing().nicheId &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().billingType == existing().billingType &&
+        (
+          // Action 1: Transition elapsed active ad to expired (only after server expiry time)
+          (
+            existing().status == 'active' &&
+            incoming().status == 'expired' &&
+            incoming().paymentStatus == existing().paymentStatus &&
+            request.time >= existing().expiresAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          ) ||
+          // Action 2 removed: owners cannot manually self-promote queued ads or tamper with ad status.
+          // Only atomic payment checkout (Action 3) or admin lifecycle automation (Actions 4-6) may change status.
+          // Action 3: Complete payment for 'pending_payment' draft — atomically reserves slot #1..#21, consumes payment, and updates lastAdSubmittedAt
+          (
+            existing().ownerId == request.auth.uid &&
+            !isUserSuspended(request.auth.uid) &&
+            existing().status == 'pending_payment' &&
+            existing().billingType == 'paid' &&
+            incoming().status in ['active', 'queued'] &&
+            incoming().paymentStatus == 'paid' &&
+            incoming().slotNumber >= 1 &&
+            incoming().slotNumber <= 21 &&
+            isValidId(existing().paymentId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'scheduledDate', 'slotNumber', 'activatedAt', 'expiresAt', 'paymentStatus', 'visualTag'
+            ]) &&
+            (
+              (
+                incoming().status == 'active' &&
+                isValid24hExpiry(incoming().activatedAt, incoming().expiresAt)
+              ) ||
+              (
+                incoming().status == 'queued' &&
+                incoming().activatedAt == null &&
+                incoming().expiresAt == null
+              )
+            ) &&
+            cooldownSatisfied(get(/databases/$(database)/documents/users/$(request.auth.uid)).data) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.hasUsedFreeAd == true &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastAdSubmittedAt == request.time &&
+            getAfter(/databases/$(database)/documents/niche_days/$(existing().nicheId + '_' + incoming().scheduledDate)).data.count <= 21 &&
+            getAfter(/databases/$(database)/documents/niche_days/$(existing().nicheId + '_' + incoming().scheduledDate)).data.updatedAt == request.time &&
+            get(/databases/$(database)/documents/payments/$(existing().paymentId)).data.ownerId == request.auth.uid &&
+            get(/databases/$(database)/documents/payments/$(existing().paymentId)).data.status == 'paid' &&
+            getAfter(/databases/$(database)/documents/payments/$(existing().paymentId)).data.status == 'consumed' &&
+            getAfter(/databases/$(database)/documents/payments/$(existing().paymentId)).data.consumedAt == request.time
+          ) ||
+          // Action 4: Admin lifecycle automation / 24h simulation — expire active ad
+          (
+            isAdmin() &&
+            existing().status == 'active' &&
+            incoming().status == 'expired' &&
+            incoming().paymentStatus == existing().paymentStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          ) ||
+          // Action 5: Admin lifecycle automation — promote queued ad into freed slot (max 21)
+          (
+            isAdmin() &&
+            existing().status == 'queued' &&
+            incoming().status == 'active' &&
+            incoming().paymentStatus == existing().paymentStatus &&
+            incoming().slotNumber >= 1 &&
+            incoming().slotNumber <= 21 &&
+            isValid24hExpiry(incoming().activatedAt, incoming().expiresAt) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'scheduledDate', 'slotNumber', 'activatedAt', 'expiresAt', 'visualTag'
+            ]) &&
+            getAfter(/databases/$(database)/documents/niche_days/$(existing().nicheId + '_' + incoming().scheduledDate)).data.count <= 21 &&
+            getAfter(/databases/$(database)/documents/niche_days/$(existing().nicheId + '_' + incoming().scheduledDate)).data.updatedAt == request.time
+          ) ||
+          // Action 6: Admin moderation — hide active/queued ad from public feed or restore it
+          (
+            isAdmin() &&
+            existing().status in ['active', 'queued'] &&
+            incoming().status == 'hidden' &&
+            incoming().previousStatus == existing().status &&
+            incoming().paymentStatus == existing().paymentStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'previousStatus'])
+          ) ||
+          (
+            isAdmin() &&
+            existing().status == 'hidden' &&
+            incoming().status in ['active', 'queued', 'expired'] &&
+            incoming().previousStatus == null &&
+            incoming().paymentStatus == existing().paymentStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'previousStatus'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(adId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ---------- /payments/{paymentId} (Owner + Admin Read, Verified Price Match) ----------
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() &&
+        !isUserSuspended(request.auth.uid) &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().amount == expectedNichePrice(incoming().nicheId) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().paidAt == null &&
+        incoming().consumedAt == null;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming(), paymentId) &&
+        existing().ownerId == request.auth.uid &&
+        existing().status != 'consumed' &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().nicheId == existing().nicheId &&
+        incoming().scheduledDate == existing().scheduledDate &&
+        incoming().amount == existing().amount &&
+        incoming().currency == existing().currency &&
+        incoming().reference == existing().reference &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            existing().status == 'pending' &&
+            incoming().status == 'paid' &&
+            incoming().paidAt == request.time &&
+            incoming().consumedAt == null &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAt'])
+          ) ||
+          (
+            existing().status == 'paid' &&
+            incoming().status == 'consumed' &&
+            incoming().paidAt == existing().paidAt &&
+            incoming().consumedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'consumedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+  }
+}

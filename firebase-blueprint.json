@@ -1,0 +1,183 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Cuenta privada de anunciante con estado del primer anuncio gratuito y marca de tiempo del último envío para validar el enfriamiento de 72 horas.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID de Firebase Authentication.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "hasUsedFreeAd": {
+          "type": "boolean"
+        },
+        "lastAdSubmittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "defaultAdvertiserName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "defaultWhatsapp": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "hasUsedFreeAd",
+        "lastAdSubmittedAt",
+        "defaultAdvertiserName",
+        "defaultWhatsapp",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Niche": {
+      "title": "Niche",
+      "description": "Catálogo público de nichos disponibles con cupo máximo de 21 anuncios activos por día.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["tecnologia", "comida", "moda", "vehiculos", "servicios", "hogar"],
+          "maxLength": 32
+        },
+        "label": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "shortLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "maxSlots": { "type": "integer" },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "featuredImage": { "type": "string", "maxLength": 300 },
+        "tintHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "maxLength": 7 },
+        "sortOrder": { "type": "integer" }
+      },
+      "required": [
+        "id", "label", "shortLabel", "maxSlots", "tagline", "featuredImage", "tintHex", "sortOrder"
+      ]
+    },
+    "NicheDay": {
+      "title": "NicheDay",
+      "description": "Contador atómico por nicho y fecha YYYY-MM-DD para garantizar que nunca se asignen más de 21 cupos simultáneamente.",
+      "type": "object",
+      "properties": {
+        "nicheId": {
+          "type": "string",
+          "enum": ["tecnologia", "comida", "moda", "vehiculos", "servicios", "hogar"],
+          "maxLength": 32
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "count": { "type": "integer" },
+        "maxSlots": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nicheId", "date", "count", "maxSlots", "updatedAt"]
+    },
+    "Ad": {
+      "title": "Ad",
+      "description": "Anuncio de 24 horas en pending_payment, queued, active o expired. Los borradores pending_payment no ocupan cupo ni aparecen en el feed público.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 5, "maxLength": 70 },
+        "description": { "type": "string", "minLength": 12, "maxLength": 180 },
+        "price": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "MXN"] },
+        "nicheId": { "type": "string", "enum": ["tecnologia", "comida", "moda", "vehiculos", "servicios", "hogar"] },
+        "ownerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "advertiserName": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "whatsappLink": { "type": "string", "maxLength": 300 },
+        "imageUrl": { "type": "string", "maxLength": 900000 },
+        "visualSeed": { "type": "integer" },
+        "visualTag": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending_payment", "queued", "active", "expired"] },
+        "scheduledDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "slotNumber": { "type": "integer" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "billingType": { "type": "string", "enum": ["free", "paid"] },
+        "paymentStatus": { "type": "string", "enum": ["not_required", "pending", "paid"] },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "paymentReference": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "id", "title", "description", "price", "currency", "nicheId", "ownerId",
+        "advertiserName", "whatsappLink", "visualSeed", "status", "scheduledDate",
+        "slotNumber", "submittedAt", "activatedAt", "expiresAt", "billingType", "paymentStatus"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Registro de pago privado del anunciante para publicaciones posteriores al primer anuncio gratuito.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "ownerId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "nicheId": { "type": "string", "enum": ["tecnologia", "comida", "moda", "vehiculos", "servicios", "hogar"] },
+        "scheduledDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "maxLength": 10 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD"] },
+        "status": { "type": "string", "enum": ["pending", "paid", "consumed"] },
+        "reference": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "consumedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "nicheId", "scheduledDate", "amount", "currency",
+        "status", "reference", "createdAt", "paidAt", "consumedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Perfil privado y estado de enfriamiento/anuncio gratuito de cada anunciante."
+    },
+    "/niches/{nicheId}": {
+      "schema": { "$ref": "#/entities/Niche" },
+      "description": "Catálogo público de nichos y configuración del límite de 21 anuncios diarios."
+    },
+    "/niche_days/{nicheDayId}": {
+      "schema": { "$ref": "#/entities/NicheDay" },
+      "description": "Contadores transaccionales por nicho y fecha YYYY-MM-DD para asignación atómica del cupo #21."
+    },
+    "/ads/{adId}": {
+      "schema": { "$ref": "#/entities/Ad" },
+      "description": "Anuncios de 24 horas (pending_payment, queued, active, expired)."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Órdenes de pago privadas por anunciante asociadas a anuncios pagados."
+    }
+  }
+}

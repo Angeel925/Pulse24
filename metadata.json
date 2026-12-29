@@ -1,0 +1,6 @@
+{
+  "name": "Pulso24",
+  "description": "Descubre ofertas frescas que duran exactamente 24 horas en Tecnología, Comida, Moda, Vehículos, Servicios y Hogar. Máximo 21 anuncios activos por nicho con contacto directo por WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
